@@ -135,7 +135,7 @@
                                                 </button>
                                                 @endif
                                                 @if(auth()->user()->canMonitorCollaborators() || auth()->user()->isCuentas())
-                                                    <button wire:click="delete({{ $account->id }})" wire:confirm="¿Eliminar la cuenta {{ $account->email }}? También se eliminarán sus perfiles asociados." title="Eliminar cuenta" class="rounded-lg bg-red-50 p-2 text-red-600 transition-colors hover:bg-red-100 hover:text-red-900">
+                                                    <button wire:click="delete({{ $account->id }})" title="Eliminar cuenta" class="rounded-lg bg-red-50 p-2 text-red-600 transition-colors hover:bg-red-100 hover:text-red-900">
                                                         <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="h-5 w-5"><path stroke-linecap="round" stroke-linejoin="round" d="m14.74 9-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 0 1-2.247 2.077H8.084a2.25 2.25 0 0 1-2.247-2.077L4.772 5.79m14.456 0a48.108 48.108 0 0 0-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 0 1 3.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 0 0-3.32 0C8.91 2.71 8 3.694 8 4.874v.916m7.5 0a48.667 48.667 0 0 0-7.5 0" /></svg>
                                                     </button>
                                                 @endif
@@ -394,6 +394,75 @@
                             </button>
                             <button type="button" wire:click="$set('showMassAssignModal', false)" class="mt-3 w-full inline-flex justify-center rounded-md border border-gray-300 shadow-sm px-4 py-2 bg-white text-base font-medium text-gray-700 hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500 sm:mt-0 sm:ml-3 sm:w-auto sm:text-sm">
                                 Cancelar
+                            </button>
+                        </div>
+                    </form>
+                </div>
+            </div>
+        </div>
+    @endif
+
+    @if($showDeleteModal)
+        <div class="fixed inset-0 z-50 overflow-y-auto" role="dialog" aria-modal="true" aria-labelledby="delete-account-title">
+            <div class="flex items-center justify-center min-h-screen px-4 py-8">
+                <div class="fixed inset-0 bg-gray-500/75 transition-opacity" aria-hidden="true" wire:click="cancelDelete"></div>
+                <div class="relative z-10 w-full max-w-2xl overflow-hidden rounded-lg bg-white text-left shadow-xl">
+                    <form wire:submit="confirmDelete">
+                        <div class="px-6 py-5">
+                            @if($facebookProfilesToReassign->isNotEmpty())
+                                <h3 id="delete-account-title" class="text-lg font-semibold text-gray-900">Cambiar el correo de los perfiles de Facebook</h3>
+                                <p class="mt-2 text-sm text-gray-600">
+                                    La cuenta <strong>{{ $accountPendingDeletion?->email }}</strong> está vinculada con estos perfiles. Selecciona un correo activo para cada perfil antes de eliminar la cuenta.
+                                </p>
+
+                                <div class="mt-5 space-y-4">
+                                    @foreach($facebookProfilesToReassign as $facebookProfile)
+                                        <div wire:key="facebook-profile-email-{{ $facebookProfile->id }}" class="rounded-md border border-gray-200 p-4">
+                                            <x-input-label for="replacement-email-{{ $facebookProfile->id }}" :value="$facebookProfile->name" />
+                                            <select wire:model="replacementEmailAccountIds.{{ $facebookProfile->id }}" id="replacement-email-{{ $facebookProfile->id }}" class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-500 focus:ring-indigo-500" required>
+                                                <option value="">Selecciona el nuevo correo...</option>
+                                                @foreach($replacementEmailAccounts as $replacementEmailAccount)
+                                                    <option value="{{ $replacementEmailAccount->id }}">
+                                                        {{ $replacementEmailAccount->email }}{{ $replacementEmailAccount->alias ? ' — '.$replacementEmailAccount->alias : '' }}
+                                                    </option>
+                                                @endforeach
+                                            </select>
+                                            <x-input-error :messages="$errors->get('replacementEmailAccountIds.'.$facebookProfile->id)" class="mt-2" />
+                                        </div>
+                                    @endforeach
+                                </div>
+
+                                @if($replacementEmailAccounts->isEmpty())
+                                    <p class="mt-4 rounded-md bg-amber-50 p-3 text-sm text-amber-800" role="status">
+                                        No hay otra cuenta de correo activa que puedas administrar. Registra o activa otra cuenta antes de eliminar esta.
+                                    </p>
+                                @endif
+
+                                @if($otherAssociatedProfileCount > 0)
+                                    <p class="mt-4 text-sm text-amber-700">
+                                        Los perfiles que no son de Facebook vinculados a esta cuenta también se eliminarán.
+                                    </p>
+                                @endif
+                            @else
+                                <h3 id="delete-account-title" class="text-lg font-semibold text-gray-900">Confirmar eliminación de cuenta</h3>
+                                <p class="mt-2 text-sm text-gray-600">
+                                    ¿Seguro que deseas eliminar la cuenta <strong>{{ $accountPendingDeletion?->email }}</strong>?
+                                </p>
+                                @if($otherAssociatedProfileCount > 0)
+                                    <p class="mt-3 text-sm text-amber-700">
+                                        También se eliminarán los perfiles asociados a esta cuenta.
+                                    </p>
+                                @endif
+                            @endif
+                        </div>
+
+                        <div class="flex flex-col-reverse gap-3 border-t border-gray-200 bg-gray-50 px-6 py-4 sm:flex-row sm:justify-end">
+                            <button type="button" wire:click="cancelDelete" class="inline-flex justify-center rounded-md border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 shadow-sm hover:bg-gray-50">
+                                Cancelar
+                            </button>
+                            <button type="submit" wire:loading.attr="disabled" wire:target="confirmDelete" @disabled($facebookProfilesToReassign->isNotEmpty() && $replacementEmailAccounts->isEmpty()) class="inline-flex justify-center rounded-md border border-transparent bg-red-600 px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50">
+                                <span wire:loading.remove wire:target="confirmDelete">Eliminar cuenta</span>
+                                <span wire:loading wire:target="confirmDelete">Eliminando...</span>
                             </button>
                         </div>
                     </form>

@@ -6,6 +6,8 @@ use App\Models\EmailAccount;
 use App\Models\Profile;
 use App\Models\User;
 use Barryvdh\DomPDF\Facade\Pdf;
+use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Support\Facades\DB;
 use Livewire\Attributes\Validate;
 use Livewire\Component;
 use Livewire\WithPagination;
@@ -19,6 +21,12 @@ class Index extends Component
     public $showModal = false;
 
     public $showPasswordModal = false;
+
+    public $showDeleteModal = false;
+
+    public $deletingEmailAccountId = null;
+
+    public $replacementEmailAccountIds = [];
 
     public $emailId = null;
 
@@ -249,9 +257,123 @@ class Index extends Component
             abort(403);
         }
 
-        $account->delete();
+        $facebookProfiles = $account->profiles()
+            ->whereRaw('LOWER(social_network) = ?', ['facebook'])
+            ->get();
 
-        session()->flash('status', 'Cuenta de correo eliminada correctamente.');
+        $this->resetValidation();
+        $this->deletingEmailAccountId = $account->id;
+        $this->replacementEmailAccountIds = $facebookProfiles
+            ->mapWithKeys(fn (Profile $profile): array => [$profile->id => ''])
+            ->all();
+        $this->showDeleteModal = true;
+    }
+
+    public function confirmDelete(): void
+    {
+        $this->authorizeAccountManagement();
+        $this->resetValidation();
+
+        $accountId = (int) $this->deletingEmailAccountId;
+
+        $reassignedProfileCount = DB::transaction(function () use ($accountId): int|false {
+            $account = EmailAccount::with('creator')->lockForUpdate()->findOrFail($accountId);
+
+            if (! $this->canManageEmail($account)) {
+                abort(403);
+            }
+
+            $facebookProfiles = $account->profiles()
+                ->whereRaw('LOWER(social_network) = ?', ['facebook'])
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get();
+
+            $rules = [
+                'replacementEmailAccountIds' => ['array'],
+            ];
+            $messages = [];
+
+            foreach ($facebookProfiles as $profile) {
+                $field = 'replacementEmailAccountIds.'.$profile->id;
+                $rules[$field] = ['required', 'integer', 'exists:email_accounts,id', 'not_in:'.$account->id];
+                $messages[$field.'.required'] = 'Selecciona otro correo para el perfil '.$profile->name.'.';
+                $messages[$field.'.integer'] = 'Selecciona un correo válido para el perfil '.$profile->name.'.';
+                $messages[$field.'.exists'] = 'El correo seleccionado para el perfil '.$profile->name.' ya no existe.';
+                $messages[$field.'.not_in'] = 'Elige un correo distinto al que vas a eliminar.';
+            }
+
+            $this->validate($rules, $messages);
+
+            $replacementIds = collect($facebookProfiles)
+                ->map(fn (Profile $profile): int => (int) $this->replacementEmailAccountIds[$profile->id])
+                ->unique()
+                ->values();
+
+            $replacementAccounts = EmailAccount::with('creator')
+                ->whereIn('id', $replacementIds)
+                ->where('status', 'active')
+                ->lockForUpdate()
+                ->get()
+                ->keyBy('id');
+
+            foreach ($facebookProfiles as $profile) {
+                $replacementAccountId = (int) $this->replacementEmailAccountIds[$profile->id];
+                $replacementAccount = $replacementAccounts->get($replacementAccountId);
+
+                if (! $replacementAccount || ! $this->canManageEmail($replacementAccount)) {
+                    $this->addError(
+                        'replacementEmailAccountIds.'.$profile->id,
+                        'Selecciona un correo activo que puedas administrar.'
+                    );
+
+                    return false;
+                }
+            }
+
+            foreach ($facebookProfiles as $profile) {
+                $profile->email_account_id = (int) $this->replacementEmailAccountIds[$profile->id];
+                $profile->save();
+            }
+
+            $account->delete();
+
+            return $facebookProfiles->count();
+        });
+
+        if ($reassignedProfileCount === false) {
+            return;
+        }
+
+        $this->showDeleteModal = false;
+        $this->deletingEmailAccountId = null;
+        $this->replacementEmailAccountIds = [];
+
+        session()->flash(
+            'status',
+            $reassignedProfileCount > 0
+                ? 'Perfiles de Facebook reasignados y cuenta de correo eliminada correctamente.'
+                : 'Cuenta de correo eliminada correctamente.'
+        );
+    }
+
+    public function cancelDelete(): void
+    {
+        $this->showDeleteModal = false;
+        $this->deletingEmailAccountId = null;
+        $this->replacementEmailAccountIds = [];
+        $this->resetValidation();
+    }
+
+    private function availableReplacementEmailAccounts(EmailAccount $deletingAccount): Collection
+    {
+        return EmailAccount::with('creator')
+            ->where('id', '!=', $deletingAccount->id)
+            ->where('status', 'active')
+            ->orderBy('email')
+            ->get()
+            ->filter(fn (EmailAccount $account): bool => $this->canManageEmail($account))
+            ->values();
     }
 
     public function revealPassword($id)
@@ -430,9 +552,33 @@ class Index extends Component
 
     public function render()
     {
+        $accountPendingDeletion = null;
+        $facebookProfilesToReassign = collect();
+        $replacementEmailAccounts = collect();
+        $otherAssociatedProfileCount = 0;
+
+        if ($this->showDeleteModal && $this->deletingEmailAccountId) {
+            $accountPendingDeletion = EmailAccount::with('creator')->find($this->deletingEmailAccountId);
+
+            if ($accountPendingDeletion && $this->canManageEmail($accountPendingDeletion)) {
+                $facebookProfilesToReassign = $accountPendingDeletion->profiles()
+                    ->whereRaw('LOWER(social_network) = ?', ['facebook'])
+                    ->orderBy('name')
+                    ->get();
+                $otherAssociatedProfileCount = $accountPendingDeletion->profiles()
+                    ->whereRaw('LOWER(social_network) != ?', ['facebook'])
+                    ->count();
+                $replacementEmailAccounts = $this->availableReplacementEmailAccounts($accountPendingDeletion);
+            }
+        }
+
         return view('livewire.admin.emails.index', [
             'accounts' => $this->buildQuery()->paginate(15),
             'cuentasUsers' => auth()->user()->canMonitorCollaborators() || auth()->user()->isCuentas() ? User::whereIn('role', ['admin', 'supervisor', 'cuentas'])->where('is_active', true)->orderBy('name')->get() : [],
+            'accountPendingDeletion' => $accountPendingDeletion,
+            'facebookProfilesToReassign' => $facebookProfilesToReassign,
+            'replacementEmailAccounts' => $replacementEmailAccounts,
+            'otherAssociatedProfileCount' => $otherAssociatedProfileCount,
         ])->layout('layouts.app');
     }
 }
