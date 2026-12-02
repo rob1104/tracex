@@ -72,4 +72,9 @@ class Profile extends Model
     {
         return $this->hasMany(Evidence::class);
     }
+
+    public function facebookFriendActivities(): HasMany
+    {
+        return $this->hasMany(FacebookFriendActivity::class);
+    }
 }

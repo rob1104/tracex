@@ -6,6 +6,7 @@ use App\Jobs\AnalyzeFacebookTextEvidenceImport;
 use App\Jobs\ProcessFacebookTextEvidenceImport;
 use App\Models\EvidenceTextImport as EvidenceTextImportRecord;
 use Illuminate\Contracts\View\View;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -17,12 +18,15 @@ class EvidenceTextImport extends Component
 
     public string $profileId = '';
 
+    public string $importType = 'evidence';
+
     public string $pastedText = '';
 
     public function startAnalysis(): void
     {
         $this->validate([
             'profileId' => ['required', 'integer'],
+            'importType' => ['required', 'in:evidence,friends'],
             'pastedText' => [
                 'required',
                 'string',
@@ -42,6 +46,7 @@ class EvidenceTextImport extends Component
         $import = EvidenceTextImportRecord::create([
             'user_id' => auth()->id(),
             'profile_id' => (int) $this->profileId,
+            'import_type' => $this->importType,
             'original_file_name' => 'Texto pegado',
             'status' => 'queued_preview',
         ]);
@@ -183,6 +188,10 @@ class EvidenceTextImport extends Component
     {
         $imports = EvidenceTextImportRecord::query()
             ->with('profile')
+            ->withCount([
+                'facebookFriendActivities as friends_added_count' => fn (Builder $query): Builder => $query->where('activity_type', 'friend_added'),
+                'facebookFriendActivities as accepted_friend_requests_count' => fn (Builder $query): Builder => $query->where('activity_type', 'friend_request_accepted'),
+            ])
             ->where('user_id', auth()->id())
             ->latest()
             ->limit(10)

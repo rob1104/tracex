@@ -1,6 +1,6 @@
 <x-slot name="header">
     <div class="flex flex-wrap items-center justify-between gap-3">
-        <h2 class="font-semibold text-xl text-gray-800 leading-tight">Importar evidencias desde texto</h2>
+        <h2 class="font-semibold text-xl text-gray-800 leading-tight">Importar desde texto</h2>
         <a href="{{ route('evidences.create') }}" wire:navigate class="inline-flex items-center rounded-md bg-indigo-600 px-4 py-2 text-xs font-semibold uppercase tracking-widest text-white shadow-sm transition hover:bg-indigo-700">
             Registrar con captura
         </a>
@@ -20,6 +20,21 @@
             </div>
 
             <form wire:submit="startAnalysis" class="grid gap-5 md:grid-cols-2">
+                <fieldset class="md:col-span-2">
+                    <legend class="text-sm font-medium text-gray-700">¿Qué quieres importar?</legend>
+                    <div class="mt-2 flex flex-wrap gap-3">
+                        <label class="flex cursor-pointer items-center gap-2 rounded-lg border border-slate-200 px-4 py-3 text-sm text-slate-700 has-[:checked]:border-indigo-500 has-[:checked]:bg-indigo-50 has-[:checked]:text-indigo-800">
+                            <input type="radio" wire:model="importType" value="evidence" class="border-gray-300 text-indigo-600 focus:ring-indigo-500">
+                            <span><strong>Evidencias</strong><span class="block text-xs text-slate-500">Reacciones, comentarios y publicaciones compartidas</span></span>
+                        </label>
+                        <label class="flex cursor-pointer items-center gap-2 rounded-lg border border-slate-200 px-4 py-3 text-sm text-slate-700 has-[:checked]:border-indigo-500 has-[:checked]:bg-indigo-50 has-[:checked]:text-indigo-800">
+                            <input type="radio" wire:model="importType" value="friends" class="border-gray-300 text-indigo-600 focus:ring-indigo-500">
+                            <span><strong>Amigos</strong><span class="block text-xs text-slate-500">Nuevas amistades y solicitudes aceptadas</span></span>
+                        </label>
+                    </div>
+                    <x-input-error :messages="$errors->get('importType')" class="mt-2" />
+                </fieldset>
+
                 <div>
                     <x-input-label for="profileId" value="Perfil de Facebook" />
                     <div
@@ -131,7 +146,7 @@
 
                 <div class="md:col-span-2 flex justify-end">
                     <button type="submit" wire:loading.attr="disabled" wire:target="startAnalysis" @disabled($profiles->isEmpty()) class="inline-flex items-center rounded-md bg-indigo-600 px-5 py-2.5 text-xs font-semibold uppercase tracking-widest text-white shadow-sm transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50">
-                        <span wire:loading.remove wire:target="startAnalysis">Analizar y preparar vista previa</span>
+                        <span wire:loading.remove wire:target="startAnalysis">{{ $importType === 'friends' ? 'Analizar amigos y preparar vista previa' : 'Analizar y preparar vista previa' }}</span>
                         <span wire:loading wire:target="startAnalysis">Enviando texto a análisis…</span>
                     </button>
                 </div>
@@ -151,7 +166,7 @@
                         'analyzing' => 'Analizando texto',
                         'awaiting_confirmation' => 'Vista previa lista',
                         'queued' => 'En espera de importación',
-                        'processing' => 'Importando evidencias',
+                        'processing' => $import->import_type === 'friends' ? 'Importando amigos' : 'Importando evidencias',
                         'completed' => 'Importación finalizada',
                         'failed' => 'Error',
                         'cancelled' => 'Descartada',
@@ -193,30 +208,43 @@
                         </div>
                     @elseif($import->status === 'awaiting_confirmation')
                         <div class="space-y-5 p-5">
+                            @if($import->import_type === 'friends')
+                                <p class="rounded-lg border border-indigo-200 bg-indigo-50 p-3 text-sm text-indigo-900">Los eventos de amistad se guardarán por separado de las evidencias. Una solicitud aceptada y la amistad registrada se mostrarán como tipos distintos.</p>
+                            @endif
                             <div class="grid gap-3 sm:grid-cols-3">
-                                <div class="rounded-lg bg-emerald-50 p-3"><div class="text-2xl font-bold text-emerald-800">{{ number_format($import->recognized_count) }}</div><div class="text-xs font-medium text-emerald-700">Actividades detectadas</div></div>
+                                <div class="rounded-lg bg-emerald-50 p-3"><div class="text-2xl font-bold text-emerald-800">{{ number_format($import->recognized_count) }}</div><div class="text-xs font-medium text-emerald-700">{{ $import->import_type === 'friends' ? 'Eventos de amistad' : 'Actividades detectadas' }}</div></div>
                                 <div class="rounded-lg bg-amber-50 p-3"><div class="text-2xl font-bold text-amber-800">{{ number_format($import->unrecognized_count) }}</div><div class="text-xs font-medium text-amber-700">Entradas para revisión</div></div>
                                 <div class="rounded-lg bg-slate-50 p-3"><div class="text-2xl font-bold text-slate-800">{{ number_format($import->total_entries) }}</div><div class="text-xs font-medium text-slate-600">Entradas encontradas</div></div>
                             </div>
 
                             @if($import->recognized_count === 0)
-                                <p class="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">No se detectaron actividades que puedan importarse. Revisa las entradas sin interpretar o confirma que el texto corresponda a una exportación de Facebook.</p>
+                                <p class="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">{{ $import->import_type === 'friends' ? 'No se detectaron amistades que puedan importarse.' : 'No se detectaron actividades que puedan importarse. Revisa las entradas sin interpretar o confirma que el texto corresponda a una exportación de Facebook.' }} Revisa las entradas sin interpretar si las hay.</p>
                             @endif
 
                             @if($import->preview_records)
                                 <div>
-                                    <h5 class="mb-2 font-semibold text-slate-800">Vista previa de actividades (máximo 30)</h5>
+                                    <h5 class="mb-2 font-semibold text-slate-800">{{ $import->import_type === 'friends' ? 'Vista previa de amigos y solicitudes' : 'Vista previa de actividades' }} (máximo 30)</h5>
                                     <div class="overflow-x-auto rounded-lg border border-slate-200">
                                         <table class="min-w-full divide-y divide-slate-200 text-sm">
                                             <thead class="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
-                                                <tr><th class="px-3 py-2">Tipo</th><th class="px-3 py-2">Fecha y hora</th><th class="px-3 py-2">Texto</th></tr>
+                                                <tr><th class="px-3 py-2">Tipo</th><th class="px-3 py-2">Fecha y hora</th><th class="px-3 py-2">{{ $import->import_type === 'friends' ? 'Amigo / detalle' : 'Texto' }}</th></tr>
                                             </thead>
                                             <tbody class="divide-y divide-slate-100">
                                                 @foreach($import->preview_records as $record)
                                                     <tr class="align-top">
                                                         <td class="whitespace-nowrap px-3 py-2 font-medium text-indigo-700">{{ $record['type_label'] }}</td>
                                                         <td class="whitespace-nowrap px-3 py-2 text-slate-600">{{ \Carbon\Carbon::parse($record['occurred_at'])->format('d/m/Y h:i A') }}</td>
-                                                        <td class="max-w-2xl whitespace-pre-line px-3 py-2 text-slate-700">{{ $record['text'] }}</td>
+                                                        <td class="max-w-2xl px-3 py-2 text-slate-700">
+                                                            @if($import->import_type === 'friends')
+                                                                <strong>{{ $record['friend_name'] ?? 'Nombre no reconocido' }}</strong>
+                                                                <span class="mt-1 block whitespace-pre-line text-xs text-slate-500">{{ $record['text'] }}</span>
+                                                                @if($record['is_duplicate'] ?? false)
+                                                                    <span class="mt-1 inline-block rounded bg-amber-100 px-2 py-1 text-xs font-medium text-amber-800">Coincidencia existente; se omitirá al guardar</span>
+                                                                @endif
+                                                            @else
+                                                                <span class="whitespace-pre-line">{{ $record['text'] }}</span>
+                                                            @endif
+                                                        </td>
                                                     </tr>
                                                 @endforeach
                                             </tbody>
@@ -332,7 +360,11 @@
                         </div>
                     @elseif($import->status === 'completed')
                         <div class="px-5 py-4 text-sm text-slate-700">
-                            Importadas: <strong>{{ number_format($import->imported_count) }}</strong> · Reemplazadas: <strong>{{ number_format($import->replaced_count) }}</strong> · Duplicadas omitidas: <strong>{{ number_format($import->duplicate_count) }}</strong> · Entradas sin interpretar: <strong>{{ number_format($import->unrecognized_count) }}</strong>.
+                            @if($import->import_type === 'friends')
+                                Amigos agregados: <strong>{{ number_format($import->friends_added_count) }}</strong> · Solicitudes aceptadas: <strong>{{ number_format($import->accepted_friend_requests_count) }}</strong> · Registros duplicados omitidos: <strong>{{ number_format($import->duplicate_count) }}</strong> · Entradas sin interpretar: <strong>{{ number_format($import->unrecognized_count) }}</strong>.
+                            @else
+                                Importadas: <strong>{{ number_format($import->imported_count) }}</strong> · Reemplazadas: <strong>{{ number_format($import->replaced_count) }}</strong> · Duplicadas omitidas: <strong>{{ number_format($import->duplicate_count) }}</strong> · Entradas sin interpretar: <strong>{{ number_format($import->unrecognized_count) }}</strong>.
+                            @endif
                         </div>
                     @elseif($import->status === 'failed')
                         <div class="space-y-3 px-5 py-4">

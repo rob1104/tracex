@@ -4,6 +4,7 @@ namespace App\Jobs;
 
 use App\Models\EvidenceTextImport;
 use App\Models\EvidenceType;
+use App\Models\FacebookFriendActivity;
 use App\Services\FacebookTextEvidenceIdentity;
 use App\Services\FacebookTextEvidenceParser;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -65,6 +66,8 @@ class AnalyzeFacebookTextEvidenceImport implements ShouldQueue
         $previewUnparsed = [];
         $duplicatePreview = [];
         $seenFingerprints = [];
+        $seenFriendFingerprints = [];
+        $expectedKind = $import->import_type === 'friends' ? 'friend' : 'evidence';
         $typeIds = [
             'reaction' => EvidenceType::query()->where('name', 'like', '%Reacci%')->value('id'),
             'comment' => EvidenceType::query()->where('name', 'Comentario')->value('id'),
@@ -73,6 +76,10 @@ class AnalyzeFacebookTextEvidenceImport implements ShouldQueue
 
         try {
             foreach ($parser->parseFile($disk->path($sourcePath)) as $record) {
+                if (! $this->shouldIncludeRecord($record, $expectedKind)) {
+                    continue;
+                }
+
                 if ($record['kind'] === 'evidence') {
                     $typeId = $typeIds[$record['type_key']] ?? null;
                     $matches = [];
@@ -117,20 +124,33 @@ class AnalyzeFacebookTextEvidenceImport implements ShouldQueue
                     }
                 }
 
+                if ($record['kind'] === 'friend') {
+                    $fingerprint = $this->friendFingerprint($import->profile_id, $record);
+                    $record['is_duplicate'] = FacebookFriendActivity::query()
+                        ->where('profile_id', $import->profile_id)
+                        ->where('source_fingerprint', $fingerprint)
+                        ->exists()
+                        || isset($seenFriendFingerprints[$fingerprint]);
+                    $record['friend_fingerprint'] = $fingerprint;
+                    $seenFriendFingerprints[$fingerprint] = true;
+                }
+
                 fwrite($output, json_encode($record, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)."\n");
                 $totalEntries++;
 
-                if ($record['kind'] === 'evidence') {
+                if ($record['kind'] === $expectedKind) {
                     $recognizedCount++;
 
                     if (count($previewRecords) < 30) {
                         $previewRecords[] = [
                             'type_label' => $record['type_label'],
                             'occurred_at' => $record['occurred_at'],
+                            'friend_name' => $record['friend_name'] ?? null,
+                            'is_duplicate' => $record['is_duplicate'] ?? false,
                             'text' => mb_substr($record['text'], 0, 700),
                         ];
                     }
-                } else {
+                } elseif ($record['kind'] === 'unparsed') {
                     $unrecognizedCount++;
 
                     if (count($previewUnparsed) < 50) {
@@ -169,6 +189,37 @@ class AnalyzeFacebookTextEvidenceImport implements ShouldQueue
         ]);
 
         $disk->delete($sourcePath);
+    }
+
+    /** @param array<string, mixed> $record */
+    private function friendFingerprint(int $profileId, array $record): string
+    {
+        $friendName = preg_replace('/\s+/u', ' ', trim((string) ($record['friend_name'] ?? ''))) ?? '';
+
+        return hash('sha256', implode('|', [
+            $profileId,
+            (string) ($record['type_key'] ?? ''),
+            mb_strtolower($friendName, 'UTF-8'),
+            (string) ($record['occurred_at'] ?? ''),
+        ]));
+    }
+
+    /** @param array<string, mixed> $record */
+    private function shouldIncludeRecord(array $record, string $expectedKind): bool
+    {
+        if ($record['kind'] === $expectedKind) {
+            return true;
+        }
+
+        if ($record['kind'] !== 'unparsed') {
+            return false;
+        }
+
+        $section = $record['section'] ?? null;
+
+        return $section === null
+            || ($expectedKind === 'friend' && $section === 'friends')
+            || ($expectedKind === 'evidence' && $section === 'evidence');
     }
 
     public function failed(Throwable $exception): void

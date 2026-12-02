@@ -126,6 +126,30 @@ class ProcessFacebookTextEvidenceImport implements ShouldQueue
 
         DB::transaction(function () use ($records, $import, $typeIds, $identity, &$added, &$duplicates, &$replaced): void {
             foreach ($records as $record) {
+                if (($record['kind'] ?? null) === 'friend') {
+                    $inserted = DB::table('facebook_friend_activities')->insertOrIgnore([
+                        'user_id' => $import->user_id,
+                        'profile_id' => $import->profile_id,
+                        'evidence_text_import_id' => $import->id,
+                        'friend_name' => $record['friend_name'],
+                        'activity_type' => $record['type_key'],
+                        'occurred_at' => $record['occurred_at'],
+                        'source_fingerprint' => $record['friend_fingerprint'],
+                        'source_line' => $record['source_line'],
+                        'activity_text' => $record['text'],
+                        'created_at' => now(),
+                        'updated_at' => now(),
+                    ]);
+
+                    if ($inserted === 1) {
+                        $added++;
+                    } else {
+                        $duplicates++;
+                    }
+
+                    continue;
+                }
+
                 if (($record['kind'] ?? null) !== 'evidence') {
                     continue;
                 }

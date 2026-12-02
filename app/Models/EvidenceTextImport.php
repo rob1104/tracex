@@ -10,6 +10,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 #[Fillable([
     'user_id',
     'profile_id',
+    'import_type',
     'original_file_name',
     'source_path',
     'parsed_path',
@@ -59,5 +60,10 @@ class EvidenceTextImport extends Model
     public function evidences(): HasMany
     {
         return $this->hasMany(Evidence::class);
+    }
+
+    public function facebookFriendActivities(): HasMany
+    {
+        return $this->hasMany(FacebookFriendActivity::class);
     }
 }

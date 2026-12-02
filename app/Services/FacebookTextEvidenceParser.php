@@ -39,6 +39,7 @@ class FacebookTextEvidenceParser
         $file = new SplFileObject($path, 'rb');
         $activity = null;
         $currentDate = null;
+        $currentSection = null;
         $lineNumber = 0;
 
         foreach ($file as $line) {
@@ -62,11 +63,13 @@ class FacebookTextEvidenceParser
                 continue;
             }
 
-            if ($this->isSectionHeading($trimmedLine)) {
+            if ($section = $this->activitySection($trimmedLine)) {
                 if ($activity !== null) {
                     yield $this->buildEntry($activity, $currentDate);
                     $activity = null;
                 }
+
+                $currentSection = $section;
 
                 continue;
             }
@@ -80,6 +83,7 @@ class FacebookTextEvidenceParser
                     'line' => $lineNumber,
                     'action' => $trimmedLine,
                     'lines' => [$trimmedLine],
+                    'section' => $currentSection,
                 ];
 
                 continue;
@@ -134,6 +138,7 @@ class FacebookTextEvidenceParser
         }
 
         $type = $this->activityType($activity['action']);
+        $friendActivity = $this->friendActivity($activity['action']);
         $visibilityText = implode(', ', $visibility);
 
         if ($type === 'reaction') {
@@ -148,7 +153,7 @@ class FacebookTextEvidenceParser
             }
         }
 
-        if ($type === null) {
+        if ($type === null && $friendActivity === null) {
             $reason = 'El tipo de actividad no está contemplado por el importador.';
         } elseif ($date === null) {
             $reason = 'No se encontró una fecha asociada a la actividad.';
@@ -165,13 +170,15 @@ class FacebookTextEvidenceParser
                 $reason = 'La fecha o la hora no tienen un formato válido.';
             } else {
                 return [
-                    'kind' => 'evidence',
-                    'type_key' => $type,
-                    'type_label' => match ($type) {
+                    'kind' => $friendActivity === null ? 'evidence' : 'friend',
+                    'type_key' => $friendActivity['type_key'] ?? $type,
+                    'type_label' => $friendActivity['type_label'] ?? match ($type) {
                         'reaction' => 'Reacción',
                         'comment' => 'Comentario',
                         'share' => 'Compartido',
                     },
+                    'friend_name' => $friendActivity['friend_name'] ?? null,
+                    'section' => $activity['section'],
                     'occurred_at' => $occurredAt->format('Y-m-d H:i:s'),
                     'text' => $text,
                     'dedupe_text' => $dedupeText,
@@ -185,6 +192,7 @@ class FacebookTextEvidenceParser
             'kind' => 'unparsed',
             'reason' => $reason,
             'text' => $text,
+            'section' => $activity['section'],
             'source_line' => $activity['line'],
         ];
     }
@@ -209,8 +217,33 @@ class FacebookTextEvidenceParser
     {
         $name = "(?:A\\s+)?[\\p{Lu}][\\p{L}\\p{M}'’.-]+(?:\\s+[\\p{Lu}][\\p{L}\\p{M}'’.-]+){1,7}";
 
-        return preg_match('/^'.$name.'\\s+(?:le\\s+(?:gusta|gust[oó]|encanta|divierte|entristece|enoja|asombra|importa)|(?:ha\\s+)?reaccion(?:ó|o|ado)|(?:ha\\s+)?coment(?:ó|o|ado)|(?:ha\\s+)?compart(?:ió|io|o|ido))\\b/iu', $line) === 1
+        return $this->friendActivity($line) !== null
+            || preg_match('/^'.$name.'\\s+(?:le\\s+(?:gusta|gust[oó]|encanta|divierte|entristece|enoja|asombra|importa)|(?:ha\\s+)?reaccion(?:ó|o|ado)|(?:ha\\s+)?coment(?:ó|o|ado)|(?:ha\\s+)?compart(?:ió|io|o|ido))\\b/iu', $line) === 1
             || preg_match('/^'.$name.'\\s+(?:ha\\s+[\\p{L}]+|fue\\s+[\\p{L}]+|[\\p{L}\\p{M}]+(?:ó|ió))\\b/u', $line) === 1;
+    }
+
+    /** @return array{type_key:string, type_label:string, friend_name:string}|null */
+    private function friendActivity(string $action): ?array
+    {
+        $name = "[\\p{Lu}][\\p{L}\\p{M}'’.-]+(?:\\s+[\\p{Lu}][\\p{L}\\p{M}'’.-]+){1,7}";
+
+        if (preg_match('/^'.$name.'\\s+ha\\s+aceptado\\s+la\\s+solicitud\\s+de\\s+amistad\\s+de\\s+('.$name.')\\.?$/iu', $action, $matches) === 1) {
+            return [
+                'type_key' => 'friend_request_accepted',
+                'type_label' => 'Solicitud aceptada',
+                'friend_name' => rtrim($matches[1], '.'),
+            ];
+        }
+
+        if (preg_match('/^'.$name.'\\s+se\\s+ha\\s+hecho\\s+amig[oa]\\s+de\\s+('.$name.')\\.?$/iu', $action, $matches) === 1) {
+            return [
+                'type_key' => 'friend_added',
+                'type_label' => 'Amigo agregado',
+                'friend_name' => rtrim($matches[1], '.'),
+            ];
+        }
+
+        return null;
     }
 
     private function activityType(string $action): ?string
@@ -280,11 +313,19 @@ class FacebookTextEvidenceParser
         return sprintf('%d:%02d %s', $hour12, $minute, $period);
     }
 
-    private function isSectionHeading(string $line): bool
+    private function activitySection(string $line): ?string
     {
         $heading = mb_strtolower(trim($line, "* \t\n\r\0\x0B"));
 
-        return str_contains($heading, 'comentarios y reacciones') || $heading === 'publicaciones';
+        if (str_contains($heading, 'comentarios y reacciones') || $heading === 'publicaciones') {
+            return 'evidence';
+        }
+
+        if ($heading === 'amigos' || str_starts_with($heading, 'amigos ')) {
+            return 'friends';
+        }
+
+        return null;
     }
 
     private function isVisibility(string $line): bool
