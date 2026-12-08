@@ -276,6 +276,39 @@ TXT;
         $this->assertSame('A Valentin Veltran le gusta la foto de RTNoticias.', $records[0]['dedupe_text']);
     }
 
+    public function test_text_evidence_parser_recognizes_names_with_lowercase_particles(): void
+    {
+        $rawText = <<<'TXT'
+5 de diciembre de 2026
+María de los Ángeles García comentó en la publicación de Ana Ruiz.
+Excelente información
+Público
+10:30 pm
+A María de los Ángeles García le gusta la foto de RTNoticias.
+Público
+11:15 pm
+José del Río y Pérez compartió una publicación.
+Público
+11:45 pm
+TXT;
+
+        $tempFile = tempnam(sys_get_temp_dir(), 'fb_txt_test_');
+        file_put_contents($tempFile, $rawText);
+
+        try {
+            $records = iterator_to_array((new FacebookTextEvidenceParser)->parseFile($tempFile));
+        } finally {
+            @unlink($tempFile);
+        }
+
+        $this->assertCount(3, $records);
+        $this->assertSame(['comment', 'reaction', 'share'], array_column($records, 'type_key'));
+        $this->assertSame(['2026-12-05 22:30:00', '2026-12-05 23:15:00', '2026-12-05 23:45:00'], array_column($records, 'occurred_at'));
+        $this->assertSame("María de los Ángeles García comentó en la publicación de Ana Ruiz.\nExcelente información", $records[0]['dedupe_text']);
+        $this->assertSame('A María de los Ángeles García le gusta la foto de RTNoticias.', $records[1]['text']);
+        $this->assertSame('José del Río y Pérez compartió una publicación.', $records[2]['dedupe_text']);
+    }
+
     public function test_supervisor_only_sees_assigned_collaborators_and_admin_sees_all(): void
     {
         $supervisor = User::factory()->create(['role' => 'supervisor', 'name' => 'Supervisor Equipo A', 'is_active' => true]);
