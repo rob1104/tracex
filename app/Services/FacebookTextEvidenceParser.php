@@ -207,7 +207,8 @@ class FacebookTextEvidenceParser
 
     private function isActivityStart(string $line): bool
     {
-        $name = "(?:A\\s+)?[\\p{Lu}][\\p{L}\\p{M}'’.-]+(?:\\s+[\\p{Lu}][\\p{L}\\p{M}'’.-]+){1,7}";
+        // Lowercase particles (de, del, de la, de los, y...) are allowed between capitalized name words.
+        $name = "(?:A\\s+)?[\\p{Lu}][\\p{L}\\p{M}'’.-]+(?:\\s+(?:(?:de|del|la|las|los|y|da|das|do|dos|van|von|der)\\s+)*[\\p{Lu}][\\p{L}\\p{M}'’.-]+){1,7}";
 
         return preg_match('/^'.$name.'\\s+(?:le\\s+(?:gusta|gust[oó]|encanta|divierte|entristece|enoja|asombra|importa)|(?:ha\\s+)?reaccion(?:ó|o|ado)|(?:ha\\s+)?coment(?:ó|o|ado)|(?:ha\\s+)?compart(?:ió|io|o|ido))\\b/iu', $line) === 1
             || preg_match('/^'.$name.'\\s+(?:ha\\s+[\\p{L}]+|fue\\s+[\\p{L}]+|[\\p{L}\\p{M}]+(?:ó|ió))\\b/u', $line) === 1;
